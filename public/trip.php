@@ -84,7 +84,7 @@ page_header('Рейс ' . $trip['number']);
             <td class="r"><?= num($share['weight_kg']) ?></td>
             <td class="r"><?= num($share['share'] * 100, 1) ?></td>
             <td class="r"><?= money($share['amount']) ?></td>
-            <td class="r"><?= num($share['volume_m3']) ?></td>
+            <td class="r"><?= num($share['volume_m3'],2) ?></td>
             <td class="r"><?= num($share['share_volume'] * 100, 1) ?></td>
             <td class="r"><?= money($share['amount_volume']) ?></td>
         </tr>

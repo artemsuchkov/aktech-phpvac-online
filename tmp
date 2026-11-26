@@ -1,0 +1,92 @@
+<?php
+require __DIR__ . '/../../lib/bootstrap.php';
+
+/**
+ * Приводит число к «красивому» виду: целые значения отдаём как int (120, 8),
+ * дробные — как float. Нужно, чтобы JSON совпадал с ожидаемым контрактом.
+ */
+function api_number($value)
+{
+    $value = (float)$value;
+    return floor($value) == $value ? (int)$value : $value;
+}
+
+/**
+ * Денежное значение в виде строки с двумя знаками после точки: "39000.40".
+ */
+function api_money($value)
+{
+    return number_format((float)$value, 2, '.', '');
+}
+
+// --- Рейс ---------------------------------------------------------------
+if (!empty($_GET['trip_id'])) {
+    $st = db()->prepare("SELECT id, number, cost FROM trips WHERE id = ?");
+    $st->execute(array((int)$_GET['trip_id']));
+} else {
+    $st = db()->prepare("SELECT id, number, cost FROM trips ORDER BY departure_date DESC LIMIT 1");
+    $st->execute();
+}
+$trip = $st->fetch();
+
+if (!$trip) {
+    json_out(array('error' => 'Рейс не найден'), 404);
+}
+
+$trip_id = (int)$trip['id'];
+$cost = (float)$trip['cost'];
+
+// --- Грузы, агрегированные по клиентам ----------------------------------
+$st = db()->prepare("SELECT c.client_id, cl.name,
+        COUNT(c.id) AS cargo_count,
+        SUM(c.weight_kg) AS weight_kg,
+        SUM(c.volume_m3) AS volume_m3
+    FROM cargo c
+    JOIN clients cl ON cl.id = c.client_id
+    WHERE c.trip_id = ?
+    GROUP BY c.client_id, cl.name
+    ORDER BY c.client_id");
+$st->execute(array($trip_id));
+$rows = $st->fetchAll();
+echo "<pre>";
+print_r($rows);
+echo "</pre>";
+// --- Доли и суммы -------------------------------------------------------
+// Стоимость делим пропорционально объёму груза; если объём нигде не задан —
+// откатываемся на вес, чтобы распределение не оказалось вырожденным.
+$volume_weights = array();
+$weight_weights = array();
+foreach ($rows as $row) {
+    $client_id = (int)$row['client_id'];
+    $volume_weights[$client_id] = (float)$row['volume_m3'];
+    $weight_weights[$client_id] = (float)$row['weight_kg'];
+}
+
+$use_volume = array_sum($volume_weights) > 0;
+$weights = $use_volume ? $volume_weights : $weight_weights;
+$weight_sum = array_sum($weights);
+
+$amounts = split_money($cost, $weights);
+
+$clients = array();
+foreach ($rows as $row) {
+    $client_id = (int)$row['client_id'];
+    $weight = (float)$weights[$client_id];
+
+    $clients[] = array(
+        'client_id' => $client_id,
+        'name' => $row['name'],
+        'cargo_count' => (int)$row['cargo_count'],
+        'weight_kg' => api_number($row['weight_kg']),
+        'volume_m3' => api_number($row['volume_m3']),
+        'share' => $weight_sum > 0 ? round($weight / $weight_sum, 4) : 0,
+        'amount' => api_money($amounts[$client_id]),
+    );
+}
+
+json_out(array(
+    'trip_id' => $trip_id,
+    'number' => $trip['number'],
+    'cost' => api_money($cost),
+    'clients' => $clients,
+));
