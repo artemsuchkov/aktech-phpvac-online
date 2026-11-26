@@ -26,4 +26,7 @@ $(function () {
 
     $('#filter select').on('change', load);
     load();
+
+
+
 });

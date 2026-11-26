@@ -82,3 +82,10 @@ function page_footer()
 {
     echo '</div></body></html>';
 }
+
+function render_page($title,$tpl)
+{
+    page_header($title);
+    echo $tpl;
+    page_footer();
+}
