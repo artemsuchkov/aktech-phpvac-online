@@ -103,3 +103,22 @@ page_header('Рейс ' . $trip['number']);
     </tr>
     </tbody>
 </table>
+
+
+<h2>Статистика рейса, полученная через API</h2>
+<table class="grid trip_api" data-trip-id="<?= (int)$id ?>">
+    <thead>
+    <tr>
+        <th>Клиент</th>
+        <th class="r">число грузов</th>
+        <th class="r">вес</th>
+        <th class="r">объём</th>
+        <th class="r">доля в процентах</th>
+        <th class="r">сумма</th>
+    </tr>
+    </thead>
+    <tbody>
+    
+    </tbody>
+</table>
+<script src="js/trip.js"></script>
