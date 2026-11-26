@@ -4,27 +4,8 @@ require __DIR__ . '/../lib/bootstrap.php';
 $id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 $trip = db()->query("SELECT * FROM trips WHERE id = $id")->fetch();
 if (!$trip) {
-    $title = "Распределение стоимости";
-    $html = '
-        <table class="grid" id="trips">
-            <thead>
-            <tr>
-                <th>Рейс</th>
-                <th>Отправление</th>
-                <th>Машина</th>
-                <th>Статус</th>
-                <th class="r">Грузов</th>
-                <th class="r">Вес, кг</th>
-                <th class="r">Стоимость, ₽</th>
-            </tr>
-            </thead>
-            <tbody></tbody>
-        </table>
-</table>
-        <script src="js/trip.js"></script>
-    ';
-    render_page($title,$html);
-    exit();
+    http_response_code(404);
+    die('Рейс не найден');
 }
 
 $cargo = db()->query("SELECT c.*, cl.name AS client_name
@@ -122,4 +103,3 @@ page_header('Рейс ' . $trip['number']);
     </tr>
     </tbody>
 </table>
-<?php page_footer();
