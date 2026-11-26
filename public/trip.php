@@ -13,12 +13,17 @@ $cargo = db()->query("SELECT c.*, cl.name AS client_name
     JOIN clients cl ON cl.id = c.client_id
     WHERE c.trip_id = $id
     ORDER BY cl.name, c.id")->fetchAll();
+        
 
 $shares = calc_share($id);
-$shares_total = 0;
+$shares_total_cents = $shares_total_volume_cents = 0;
 foreach ($shares as $share) {
-    $shares_total += $share['amount'];
+    // Складываем в целых копейках, чтобы избежать накопления ошибки float.
+    $shares_total_cents += (int)round($share['amount'] * 100);
+    $shares_total_volume_cents += (int)round($share['amount_volume'] * 100);
 }
+$shares_total = $shares_total_cents / 100;
+$shares_total_volume = $shares_total_volume_cents / 100;
 
 page_header('Рейс ' . $trip['number']);
 ?>
@@ -65,8 +70,11 @@ page_header('Рейс ' . $trip['number']);
     <tr>
         <th>Клиент</th>
         <th class="r">Вес, кг</th>
-        <th class="r">Доля, %</th>
-        <th class="r">Сумма, ₽</th>
+        <th class="r">Доля по весу, %</th>
+        <th class="r">Сумма по весу, ₽</th>
+        <th class="r">Объем, м3</th>
+        <th class="r">Доля по объему, %</th>
+        <th class="r">Сумма по объему, ₽</th>
     </tr>
     </thead>
     <tbody>
@@ -76,11 +84,22 @@ page_header('Рейс ' . $trip['number']);
             <td class="r"><?= num($share['weight_kg']) ?></td>
             <td class="r"><?= num($share['share'] * 100, 1) ?></td>
             <td class="r"><?= money($share['amount']) ?></td>
+            <td class="r"><?= num($share['volume_m3']) ?></td>
+            <td class="r"><?= num($share['share_volume'] * 100, 1) ?></td>
+            <td class="r"><?= money($share['amount_volume']) ?></td>
         </tr>
     <?php endforeach; ?>
     <tr class="total">
         <td colspan="3">Итого</td>
         <td class="r"><?= money($shares_total) ?></td>
+        <td colspan="2">Итого по объёму</td>
+        <td class="r">
+            <?= money($shares_total_volume) ?>
+            <?php 
+            if((int)round($trip['cost'] * 100) !== $shares_total_volume_cents)
+                echo "<br/>Ошибка!";
+            ?>
+        </td>
     </tr>
     </tbody>
 </table>
