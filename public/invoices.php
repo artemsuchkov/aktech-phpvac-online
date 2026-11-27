@@ -74,6 +74,85 @@ page_header('Счета');
 <h2>Сформировать счета за месяц</h2>
 <form class="actions" method="post" action="billing_run.php">
     <input type="month" name="period" value="<?= h($period) ?>">
-    <button type="submit">Сформировать</button>
+    <button type="submit">Сформировать</button> <button type="button" id="prew">Предпросмотр</button>
 </form>
+<div class="billing_preview"></div>
+
+<script>
+$(function () {
+    var $preview = $('.billing_preview');
+    var $period = $('.actions input[name=period]');
+
+    function errorText(xhr, fallback) {
+        if (xhr.responseJSON && xhr.responseJSON.error) {
+            return xhr.responseJSON.error;
+        }
+        return fallback;
+    }
+
+    function renderPreview(data) {
+        if (!data.clients || !data.clients.length) {
+            $preview.html('<p class="empty">За ' + esc(data.period) + ' нечего формировать: нет рейсов и счетов.</p>');
+            return;
+        }
+
+        var html = '<h3>Предпросмотр за ' + esc(data.period) + '</h3>' +
+            '<table class="grid"><thead><tr>' +
+            '<th>Клиент</th><th>Счёт</th>' +
+            '<th class="r">Было, ₽</th><th class="r">Станет, ₽</th><th class="r">Изменение, ₽</th>' +
+            '</tr></thead><tbody>';
+
+        $.each(data.clients, function (i, c) {
+            var diff = Number(c.diff);
+            var cls = diff < 0 ? ' negative' : (diff > 0 ? ' positive' : '');
+            html += '<tr>' +
+                '<td>' + esc(c.name) + '</td>' +
+                '<td>' + (c.invoice_id ? '№ ' + esc(c.invoice_id) : '<span class="new">новый</span>') + '</td>' +
+                '<td class="r">' + money(c.before) + '</td>' +
+                '<td class="r">' + money(c.after) + '</td>' +
+                '<td class="r' + cls + '">' + money(c.diff) + '</td>' +
+                '</tr>';
+        });
+
+        html += '<tr class="total">' +
+            '<td colspan="2">Итого</td>' +
+            '<td class="r">' + money(data.total_before) + '</td>' +
+            '<td class="r">' + money(data.total_after) + '</td>' +
+            '<td class="r">' + money(Number(data.total_after) - Number(data.total_before)) + '</td>' +
+            '</tr></tbody></table>' +
+            '<p class="preview_actions"><button type="button" id="apply">Применить изменения</button> ' +
+            '<span class="apply_status"></span></p>';
+
+        $preview.html(html);
+    }
+
+    $('#prew').on('click', function () {
+        var period = $period.val();
+        $preview.html('<p class="empty">Загрузка…</p>');
+        $.getJSON('api/billing_preview.php', { period: period })
+            .done(renderPreview)
+            .fail(function (xhr) {
+                $preview.html('<div class="msg error">' + esc(errorText(xhr, 'Не удалось получить предпросмотр')) + '</div>');
+            });
+    });
+
+    $preview.on('click', '#apply', function () {
+        var $btn = $(this);
+        var $status = $preview.find('.apply_status');
+        $btn.prop('disabled', true);
+        $status.text('Применение…');
+        $.post('api/billing_apply.php', { period: $period.val() })
+            .done(function (data) {
+                var msg = 'Счета за ' + data.period + ': создано ' + data.created +
+                    ', обновлено ' + data.updated + ', без изменений ' + data.unchanged;
+                window.location.href = 'invoices.php?period=' + encodeURIComponent(data.period) +
+                    '&msg=' + encodeURIComponent(msg);
+            })
+            .fail(function (xhr) {
+                $status.html('<span class="error">' + esc(errorText(xhr, 'Не удалось применить изменения')) + '</span>');
+                $btn.prop('disabled', false);
+            });
+    });
+});
+</script>
 <?php page_footer();

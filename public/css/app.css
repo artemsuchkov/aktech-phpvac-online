@@ -122,3 +122,32 @@ table.info th {
     padding: 8px 12px;
     margin-bottom: 12px;
 }
+
+.msg.error {
+    background: #fdecea;
+    border-color: #f5c6c2;
+}
+
+.billing_preview h3 {
+    font-size: 15px;
+    margin: 16px 0 8px;
+}
+
+.billing_preview .negative,
+.negative {
+    color: #b00020;
+}
+
+.billing_preview .positive,
+.positive {
+    color: #1b7f3a;
+}
+
+.billing_preview .new {
+    color: #0b5394;
+}
+
+.billing_preview .apply_status {
+    margin-left: 8px;
+    color: #555;
+}

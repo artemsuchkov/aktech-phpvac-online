@@ -121,52 +121,271 @@ function calc_share($trip_id)
 }
 
 /**
- * Сформировать счета клиентов за месяц.
- *
- * Для каждого клиента берутся рейсы месяца (по дате отправления, кроме отменённых) и его доля в каждом из них.
- * Если счёт за месяц уже есть, его строки пересчитываются заново.
+ * Строки счёта в виде [trip_id => amount].
  */
-function billing_run_period($period)
+function invoice_lines_map($invoice_id)
+{
+    $st = db()->prepare("SELECT trip_id, amount FROM invoice_lines WHERE invoice_id = ? ORDER BY trip_id");
+    $st->execute(array((int)$invoice_id));
+
+    $map = array();
+    foreach ($st->fetchAll() as $row) {
+        $map[(int)$row['trip_id']] = (float)$row['amount'];
+    }
+    return $map;
+}
+
+/**
+ * Совпадают ли строки счетов с точностью до копейки.
+ */
+function billing_lines_equal(array $a, array $b)
+{
+    if (count($a) !== count($b)) {
+        return false;
+    }
+    foreach ($a as $trip_id => $amount) {
+        if (!array_key_exists($trip_id, $b) || abs($amount - $b[$trip_id]) > 0.004) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * Денежное значение в формате JSON: строка с двумя знаками после точки.
+ */
+function billing_money_str($x)
+{
+    return number_format((float)$x, 2, '.', '');
+}
+
+/**
+ * Данные для формирования счетов за период по новому правилу (calc_share).
+ *
+ * Новое правило: стоимость рейса делится между клиентами пропорционально
+ * объёму груза (amount_volume); если объём нигде не задан — пропорционально
+ * весу. Суммы округляются методом наибольших остатков, поэтому сумма долей
+ * по рейсу точно равна его стоимости.
+ *
+ * Возвращает список клиентов, которых касается период: у кого есть рейсы месяца
+ * (по дате отправления, кроме отменённых) и/или уже есть счёт за этот период.
+ * Для каждого клиента: client_id, name, invoice_id (null, если счёта нет),
+ * before (текущая сумма счёта), after (сумма по новому расчёту),
+ * lines ([trip_id => amount] — как должны выглядеть строки счёта).
+ */
+function billing_period_data($period)
 {
     $db = db();
-    $created = 0;
-    $updated = 0;
+    $rows = array();
 
-    $db->beginTransaction();
+    $trips_st = $db->prepare("SELECT DISTINCT t.id FROM trips t
+        JOIN cargo c ON c.trip_id = t.id
+        WHERE c.client_id = ?
+          AND t.departure_date LIKE ?
+          AND t.status <> 'cancelled'
+        ORDER BY t.departure_date, t.id");
+
     foreach (get_clients() as $client) {
-        $trips = $db->query("SELECT DISTINCT t.id FROM trips t
-            JOIN cargo c ON c.trip_id = t.id
-            WHERE c.client_id = {$client['id']}
-              AND t.departure_date LIKE '{$period}%'
-              AND t.status <> 'cancelled'
-            ORDER BY t.departure_date")->fetchAll(PDO::FETCH_COLUMN);
+        $client_id = (int)$client['id'];
+        $trips_st->execute(array($client_id, $period . '%'));
+        $trips = $trips_st->fetchAll(PDO::FETCH_COLUMN);
         if (!$trips) {
             continue;
         }
 
-        $invoice = $db->query("SELECT * FROM invoices WHERE client_id = {$client['id']} AND period = '{$period}'")->fetch();
-        if ($invoice) {
-            $invoice_id = $invoice['id'];
-            $db->exec("DELETE FROM invoice_lines WHERE invoice_id = $invoice_id");
-            $updated++;
-        } else {
-            $db->exec("INSERT INTO invoices (client_id, period, status, total, created_at)
-                VALUES ({$client['id']}, '{$period}', 'draft', 0, datetime('now', 'localtime'))");
-            $invoice_id = $db->lastInsertId();
-            $created++;
-        }
-
-        $total = 0;
+        $lines = array();
+        $after = 0.0;
         foreach ($trips as $trip_id) {
+            $trip_id = (int)$trip_id;
             $shares = calc_share($trip_id);
-            $amount = $shares[$client['id']]['amount'];
-            $db->exec("INSERT INTO invoice_lines (invoice_id, trip_id, amount) VALUES ($invoice_id, $trip_id, $amount)");
-            $total += $amount;
+            if (!isset($shares[$client_id])) {
+                continue;
+            }
+            $amount = round((float)$shares[$client_id]['amount_volume'], 2);
+            $lines[$trip_id] = $amount;
+            $after += $amount;
         }
-        $total = round($total, 2);
-        $db->exec("UPDATE invoices SET total = $total WHERE id = $invoice_id");
-    }
-    $db->commit();
 
-    return array('created' => $created, 'updated' => $updated);
+        $rows[$client_id] = array(
+            'client_id' => $client_id,
+            'name' => $client['name'],
+            'invoice_id' => null,
+            'before' => 0.0,
+            'after' => round($after, 2),
+            'lines' => $lines,
+        );
+    }
+
+    $inv_st = $db->prepare("SELECT i.id, i.client_id, i.total, cl.name
+        FROM invoices i
+        JOIN clients cl ON cl.id = i.client_id
+        WHERE i.period = ?
+        ORDER BY cl.name, i.id");
+    $inv_st->execute(array($period));
+
+    foreach ($inv_st->fetchAll() as $invoice) {
+        $client_id = (int)$invoice['client_id'];
+        if (isset($rows[$client_id])) {
+            $rows[$client_id]['invoice_id'] = (int)$invoice['id'];
+            $rows[$client_id]['before'] = round((float)$invoice['total'], 2);
+            $rows[$client_id]['name'] = $invoice['name'];
+        } else {
+            // Счёт есть, а рейсов в периоде нет — пересчёт обнулит его.
+            $rows[$client_id] = array(
+                'client_id' => $client_id,
+                'name' => $invoice['name'],
+                'invoice_id' => (int)$invoice['id'],
+                'before' => round((float)$invoice['total'], 2),
+                'after' => 0.0,
+                'lines' => array(),
+            );
+        }
+    }
+
+    uasort($rows, function ($a, $b) {
+        return strcmp($a['name'], $b['name']);
+    });
+
+    return array_values($rows);
+}
+
+/**
+ * Предпросмотр формирования счетов за период. Ничего не пишет в базу.
+ *
+ * Возвращает период, список клиентов с суммами «было / станет / изменение»
+ * и итоги по периоду. Суммы — строки с двумя знаками после точки.
+ */
+function billing_preview_period($period)
+{
+    $clients = array();
+    $total_before = 0.0;
+    $total_after = 0.0;
+
+    foreach (billing_period_data($period) as $row) {
+        $total_before += $row['before'];
+        $total_after += $row['after'];
+        $clients[] = array(
+            'client_id' => $row['client_id'],
+            'name' => $row['name'],
+            'invoice_id' => $row['invoice_id'],
+            'before' => billing_money_str($row['before']),
+            'after' => billing_money_str($row['after']),
+            'diff' => billing_money_str($row['after'] - $row['before']),
+        );
+    }
+
+    return array(
+        'period' => $period,
+        'clients' => $clients,
+        'total_before' => billing_money_str($total_before),
+        'total_after' => billing_money_str($total_after),
+    );
+}
+
+/**
+ * Применить формирование счетов за период.
+ *
+ * Создаёт недостающие счета, пересчитывает существующие (строки и итог).
+ * Идемпотентен: повторный вызов с тем же периодом ничего не меняет и не
+ * создаёт дублей. Статус, даты отправки и выгрузки существующих счетов
+ * не затрагиваются.
+ *
+ * Возвращает счётчики created/updated/unchanged, итоги до и после,
+ * а также список клиентов с действием по каждому.
+ */
+function billing_apply_period($period)
+{
+    $db = db();
+    $created = 0;
+    $updated = 0;
+    $unchanged = 0;
+    $total_before = 0.0;
+    $total_after = 0.0;
+    $clients = array();
+
+    $db->beginTransaction();
+    try {
+        foreach (billing_period_data($period) as $row) {
+            $before = $row['before'];
+            $after = $row['after'];
+            $lines = $row['lines'];
+            $invoice_id = $row['invoice_id'];
+
+            $total_before += $before;
+            $total_after += $after;
+
+            if ($invoice_id === null) {
+                if (!$lines) {
+                    continue;
+                }
+                $st = $db->prepare("INSERT INTO invoices (client_id, period, status, total, created_at)
+                    VALUES (?, ?, 'draft', ?, datetime('now', 'localtime'))");
+                $st->execute(array($row['client_id'], $period, $after));
+                $invoice_id = (int)$db->lastInsertId();
+                $action = 'created';
+                $created++;
+            } else {
+                $existing = invoice_lines_map($invoice_id);
+                if (billing_lines_equal($existing, $lines) && abs($before - $after) <= 0.004) {
+                    $unchanged++;
+                    $clients[] = array(
+                        'client_id' => $row['client_id'],
+                        'name' => $row['name'],
+                        'invoice_id' => $invoice_id,
+                        'action' => 'unchanged',
+                        'before' => billing_money_str($before),
+                        'after' => billing_money_str($after),
+                        'diff' => billing_money_str($after - $before),
+                    );
+                    continue;
+                }
+                $db->prepare("DELETE FROM invoice_lines WHERE invoice_id = ?")->execute(array($invoice_id));
+                $action = 'updated';
+                $updated++;
+            }
+
+            $line_st = $db->prepare("INSERT INTO invoice_lines (invoice_id, trip_id, amount) VALUES (?, ?, ?)");
+            foreach ($lines as $trip_id => $amount) {
+                $line_st->execute(array($invoice_id, $trip_id, $amount));
+            }
+            $db->prepare("UPDATE invoices SET total = ? WHERE id = ?")->execute(array($after, $invoice_id));
+
+            $clients[] = array(
+                'client_id' => $row['client_id'],
+                'name' => $row['name'],
+                'invoice_id' => $invoice_id,
+                'action' => $action,
+                'before' => billing_money_str($before),
+                'after' => billing_money_str($after),
+                'diff' => billing_money_str($after - $before),
+            );
+        }
+        $db->commit();
+    } catch (Exception $e) {
+        $db->rollBack();
+        throw $e;
+    }
+
+    return array(
+        'period' => $period,
+        'created' => $created,
+        'updated' => $updated,
+        'unchanged' => $unchanged,
+        'total_before' => billing_money_str($total_before),
+        'total_after' => billing_money_str($total_after),
+        'clients' => $clients,
+    );
+}
+
+/**
+ * Сформировать счета клиентов за месяц.
+ *
+ * Оставлено для страницы billing_run.php: выполняет то же, что и
+ * billing_apply_period(), но возвращает только счётчики.
+ */
+function billing_run_period($period)
+{
+    $result = billing_apply_period($period);
+
+    return array('created' => $result['created'], 'updated' => $result['updated']);
 }
