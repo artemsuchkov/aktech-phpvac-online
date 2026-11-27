@@ -110,6 +110,15 @@ table.info th {
     text-align: right;
 }
 
+.hint {
+    color: #666;
+    margin: 0 0 12px;
+}
+
+.error {
+    color: #b00020;
+}
+
 .empty {
     color: #888;
     text-align: center;
@@ -150,4 +159,22 @@ table.info th {
 .billing_preview .apply_status {
     margin-left: 8px;
     color: #555;
+}
+
+.billing_actions {
+    margin: 12px 0;
+}
+
+.billing_actions .apply_status {
+    margin-left: 8px;
+    color: #555;
+}
+
+#billing_applied {
+    margin-bottom: 16px;
+}
+
+#billing_applied h3 {
+    font-size: 15px;
+    margin: 12px 0 8px;
 }
