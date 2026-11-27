@@ -62,6 +62,7 @@ function page_header($title)
         'index.php' => 'Рейсы',
         'invoices.php' => 'Счета',
         'load_report.php' => 'Загрузка машин',
+        'billing.php' => 'Счета за месяц',
     );
     $current = basename($_SERVER['SCRIPT_NAME']);
 
