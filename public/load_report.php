@@ -7,10 +7,26 @@ if (!in_array($month, $months)) {
     $month = $months[0];
 }
 
-$trips = db()->query("SELECT t.*, (SELECT SUM(weight_kg) FROM cargo WHERE trip_id = t.id) AS weight_kg
+$st = db()->prepare("SELECT t.*, (SELECT SUM(weight_kg) FROM cargo WHERE trip_id = t.id) AS weight_kg
     FROM trips t
-    WHERE t.departure_date LIKE '$month%' AND t.status <> 'cancelled'
-    ORDER BY t.departure_date")->fetchAll();
+    WHERE t.departure_date LIKE ? AND t.status <> 'cancelled'
+    ORDER BY t.departure_date");
+$st->execute(array($month . '%'));
+$trips = $st->fetchAll();
+
+// @spec REQ-COMPAT-01: отчёт о загрузке машин остаётся весовым, объёмные доли здесь не применяются.
+$st = db()->prepare("SELECT c.trip_id, cl.name, SUM(c.weight_kg) AS weight_kg
+    FROM cargo c
+    JOIN clients cl ON cl.id = c.client_id
+    JOIN trips t ON t.id = c.trip_id
+    WHERE t.departure_date LIKE ? AND t.status <> 'cancelled'
+    GROUP BY c.trip_id, cl.id, cl.name
+    ORDER BY c.trip_id, SUM(c.weight_kg) DESC");
+$st->execute(array($month . '%'));
+$weightRows = array();
+foreach ($st->fetchAll() as $row) {
+    $weightRows[(int)$row['trip_id']][] = $row;
+}
 
 page_header('Загрузка машин');
 ?>
@@ -40,10 +56,15 @@ page_header('Загрузка машин');
     <?php foreach ($trips as $trip): ?>
         <?php
         $load = $trip['capacity_kg'] ? $trip['weight_kg'] / $trip['capacity_kg'] * 100 : 0;
-        $shares = calc_share($trip['id']);
-        uasort($shares, function ($a, $b) {
-            return $b['share'] <=> $a['share'];
-        });
+        $tripWeight = (float)$trip['weight_kg'];
+        $shares = array();
+        foreach ($weightRows[(int)$trip['id']] ?? array() as $row) {
+            $shares[] = array(
+                'name' => $row['name'],
+                'weight_kg' => $row['weight_kg'],
+                'share' => $tripWeight > 0 ? (float)$row['weight_kg'] / $tripWeight : 0,
+            );
+        }
         ?>
         <tr class="total">
             <td><a href="trip.php?id=<?= $trip['id'] ?>"><?= h($trip['number']) ?></a></td>

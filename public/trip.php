@@ -14,12 +14,6 @@ $cargo = db()->query("SELECT c.*, cl.name AS client_name
     WHERE c.trip_id = $id
     ORDER BY cl.name, c.id")->fetchAll();
 
-$shares = calc_share($id);
-$shares_total = 0;
-foreach ($shares as $share) {
-    $shares_total += $share['amount'];
-}
-
 page_header('Рейс ' . $trip['number']);
 ?>
 <p><a href="index.php">← Рейсы</a></p>
@@ -59,29 +53,25 @@ page_header('Рейс ' . $trip['number']);
     </tbody>
 </table>
 
-<h2>Доли клиентов</h2>
-<table class="grid">
-    <thead>
-    <tr>
-        <th>Клиент</th>
-        <th class="r">Вес, кг</th>
-        <th class="r">Доля, %</th>
-        <th class="r">Сумма, ₽</th>
-    </tr>
-    </thead>
-    <tbody>
-    <?php foreach ($shares as $share): ?>
+<h2>Распределение стоимости</h2>
+<?php // @spec REQ-UI-TRIP-01 REQ-UI-TRIP-02: данные блока приходят из api/trip_split.php. ?>
+<div id="trip-split" data-trip-id="<?= (int)$trip['id'] ?>">
+    <div class="msg msg-warn" data-role="warning" hidden></div>
+    <div class="msg" data-role="status">Загрузка…</div>
+    <table class="grid" data-role="table" hidden>
+        <thead>
         <tr>
-            <td><?= h($share['name']) ?></td>
-            <td class="r"><?= num($share['weight_kg']) ?></td>
-            <td class="r"><?= num($share['share'] * 100, 1) ?></td>
-            <td class="r"><?= money($share['amount']) ?></td>
+            <th>Клиент</th>
+            <th class="r">Грузов</th>
+            <th class="r">Вес, кг</th>
+            <th class="r">Объём, м³</th>
+            <th class="r">Доля, %</th>
+            <th class="r">Сумма, ₽</th>
         </tr>
-    <?php endforeach; ?>
-    <tr class="total">
-        <td colspan="3">Итого</td>
-        <td class="r"><?= money($shares_total) ?></td>
-    </tr>
-    </tbody>
-</table>
+        </thead>
+        <tbody data-role="rows"></tbody>
+        <tfoot data-role="totals"></tfoot>
+    </table>
+</div>
+<script src="js/trip_split.js"></script>
 <?php page_footer();

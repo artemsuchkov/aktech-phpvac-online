@@ -122,3 +122,25 @@ table.info th {
     padding: 8px 12px;
     margin-bottom: 12px;
 }
+
+.msg-warn {
+    background: #fff6e0;
+    border-color: #e8cf8a;
+}
+
+.diff-up {
+    color: #a12b2b;
+}
+
+.diff-down {
+    color: #1e7a3c;
+}
+
+.actions button[disabled] {
+    color: #888;
+}
+
+.msg-error {
+    background: #fdeaea;
+    border-color: #e5b3b3;
+}

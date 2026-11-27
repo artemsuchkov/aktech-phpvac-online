@@ -43,3 +43,7 @@ CREATE TABLE invoice_lines (
     trip_id INTEGER NOT NULL REFERENCES trips(id),
     amount REAL NOT NULL
 );
+
+-- @spec REQ-DATA-01: один счёт на клиента в периоде, защита от дублей на уровне БД.
+CREATE UNIQUE INDEX ux_invoices_client_period ON invoices(client_id, period);
+CREATE INDEX cargo_client ON cargo(client_id);
